@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SUPERHERO HANDS — Gesture Power AR</title>
+
+    <!-- MediaPipe Hands CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --bg-color: #03030a;
+            --text-color: #ffffff;
+            --glass-bg: rgba(15, 20, 38, 0.45);
+            --glass-border: rgba(255, 255, 255, 0.15);
+            --glass-blur: blur(7px);
+            --accent: #19c8ff;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            overflow: hidden;
+        }
+
+        .video-container {
+            position: absolute;
+            width: 100vw;
+            height: 100vh;
+            will-change: transform;
+        }
+
+        .input_video {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 0;
+            filter: brightness(0.55) contrast(1.1);
+        }
+
+        #bgCanvas, #mainCanvas {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+        }
+        #bgCanvas { z-index: 1; pointer-events: none; }
+        #mainCanvas { z-index: 5; pointer-events: none; }
+
+        /* White impact flash */
+        #flash {
+            position: absolute; inset: 0;
+            background: #ffffff;
+            z-index: 8;
+            opacity: 0;
+            pointer-events: none;
+            mix-blend-mode: screen;
+        }
+
+        /* HUD */
+        #hud {
+            position: absolute; top: 20px; left: 20px;
+            z-index: 10;
+            display: flex; flex-direction: column; gap: 14px;
+            pointer-events: none;
+        }
+        .panel {
+            background: var(--glass-bg);
+            backdrop-filter: var(--glass-blur);
+            -webkit-backdrop-filter: var(--glass-blur);
+            border: 1px solid var(--glass-border);
+            border-radius: 14px;
+            padding: 14px 18px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+            min-width: 210px;
+        }
+        .panel h3 {
+            font-size: .7rem; letter-spacing: 2px; text-transform: uppercase;
+            color: rgba(255,255,255,.5); margin-bottom: 10px; font-weight: 600;
+        }
+        .stat {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 8px; font-size: .9rem; color: rgba(255,255,255,.85);
+        }
+        .stat:last-child { margin-bottom: 0; }
+        .stat span.val { font-weight: bold; color: var(--accent); text-shadow: 0 0 8px var(--accent); }
+
+        /* Charge bar */
+        .bar { width: 100%; height: 8px; background: rgba(255,255,255,.12); border-radius: 6px; overflow: hidden; margin-top: 4px; }
+        .bar > i { display: block; height: 100%; width: 0%; background: var(--accent); box-shadow: 0 0 12px var(--accent); transition: width .05s linear; }
+
+        /* Gesture legend (right side) */
+        #legend {
+            position: absolute; top: 20px; right: 20px;
+            z-index: 10;
+            background: var(--glass-bg);
+            backdrop-filter: var(--glass-blur);
+            -webkit-backdrop-filter: var(--glass-blur);
+            border: 1px solid var(--glass-border);
+            border-radius: 14px;
+            padding: 14px 18px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+            max-width: 240px;
+            pointer-events: none;
+        }
+        #legend h3 { font-size: .7rem; letter-spacing: 2px; text-transform: uppercase; color: rgba(255,255,255,.5); margin-bottom: 10px; }
+        .legend-row { display: flex; gap: 10px; align-items: center; margin-bottom: 9px; font-size: .82rem; }
+        .legend-row:last-child { margin-bottom: 0; }
+        .legend-row .emoji { font-size: 1.1rem; width: 24px; text-align: center; }
+        .legend-row b { color: var(--accent); }
+
+        /* Hero selector */
+        #heroes {
+            position: absolute; bottom: 20px; left: 50%;
+            transform: translateX(-50%); z-index: 10;
+            display: flex; gap: 8px;
+            background: var(--glass-bg);
+            backdrop-filter: var(--glass-blur);
+            border: 1px solid var(--glass-border);
+            border-radius: 30px; padding: 8px;
+        }
+        .hero-btn {
+            background: transparent; border: 1px solid transparent; color: white;
+            padding: 9px 16px; border-radius: 20px; cursor: pointer;
+            transition: .25s ease; font-weight: 600; font-size: .85rem;
+        }
+        .hero-btn:hover { background: rgba(255,255,255,.08); }
+        .hero-btn.active { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.3); text-shadow: 0 0 10px white; }
+
+        /* Start overlay */
+        #startOverlay {
+            position: absolute; inset: 0;
+            background: radial-gradient(circle at 50% 40%, rgba(25,200,255,.12), rgba(0,0,0,.92));
+            z-index: 100;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            backdrop-filter: blur(10px);
+            transition: opacity .6s ease;
+            text-align: center;
+            padding: 20px;
+        }
+        #startOverlay h1 {
+            font-size: clamp(2rem, 6vw, 4rem); font-weight: 800; letter-spacing: 6px;
+            background: linear-gradient(90deg,#19c8ff,#ff2db4,#ffd000);
+            -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+            margin-bottom: 14px;
+        }
+        #startOverlay p { color: #9aa; margin-bottom: 30px; max-width: 520px; line-height: 1.6; }
+        .start-btn {
+            padding: 16px 44px; font-size: 1.15rem;
+            background: linear-gradient(45deg, #ff00cc, #3333ff);
+            border: none; color: white; border-radius: 30px; cursor: pointer;
+            box-shadow: 0 0 28px rgba(255,0,204,.5);
+            font-weight: bold; text-transform: uppercase; letter-spacing: 2px;
+            transition: transform .2s;
+        }
+        .start-btn:hover { transform: scale(1.06); }
+
+        .hidden { opacity: 0; pointer-events: none; }
+
+        /* Power name toast */
+        #toast {
+            position: absolute; bottom: 88px; left: 50%; transform: translateX(-50%) scale(.9);
+            z-index: 11; font-size: 1.4rem; font-weight: 800; letter-spacing: 3px;
+            text-transform: uppercase; opacity: 0;
+            text-shadow: 0 0 18px currentColor; pointer-events: none;
+            transition: opacity .25s, transform .25s;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="startOverlay">
+        <h1>SUPERHERO HANDS</h1>
+        <p>Use your webcam and bare hands to unleash powers. Grant camera access, then click to begin. Try the gestures shown on the right — point, open your palm, make a fist, or use both hands together for an ultimate.</p>
+        <button class="start-btn" id="startBtn">Activate Powers</button>
+    </div>
+
+    <div class="video-container">
+        <video class="input_video" autoplay playsinline></video>
+        <canvas id="bgCanvas"></canvas>
+        <canvas id="mainCanvas"></canvas>
+        <div id="flash"></div>
+    </div>
+
+    <!-- HUD -->
+    <div id="hud" class="hidden">
+        <div class="panel">
+            <h3>System</h3>
+            <div class="stat">Hands <span class="val" id="ui-hands">0</span></div>
+            <div class="stat">FPS <span class="val" id="ui-fps">0</span></div>
+        </div>
+        <div class="panel">
+            <h3>Power</h3>
+            <div class="stat">Active <span class="val" id="ui-gesture">None</span></div>
+            <div class="stat">Charge <span class="val" id="ui-charge">0%</span></div>
+            <div class="bar"><i id="ui-chargebar"></i></div>
+        </div>
+    </div>
+
+    <!-- Gesture legend -->
+    <div id="legend" class="hidden">
+        <h3>Powers</h3>
+        <div class="legend-row"><span class="emoji">✋</span><div><b>Repulsor Beam</b> — open palm</div></div>
+        <div class="legend-row"><span class="emoji">👉</span><div><b>Force Push</b> — point one finger</div></div>
+        <div class="legend-row"><span class="emoji">🤙</span><div><b>Web Shooter</b> — index + pinky</div></div>
+        <div class="legend-row"><span class="emoji">🔫</span><div><b>Plasma Blaster</b> — thumb + index</div></div>
+        <div class="legend-row"><span class="emoji">✌️</span><div><b>Portal</b> — peace sign</div></div>
+        <div class="legend-row"><span class="emoji">✊</span><div><b>Charge → Detonate</b> — hold fist, then open</div></div>
+        <div class="legend-row"><span class="emoji">🙌</span><div><b>ULTIMATE</b> — two open palms close together</div></div>
+    </div>
+
+    <div id="heroes" class="hidden">
+        <button class="hero-btn active" data-hero="Iron Man">Iron Man</button>
+        <button class="hero-btn" data-hero="Thor">Thor</button>
+        <button class="hero-btn" data-hero="Spider">Spider</button>
+        <button class="hero-btn" data-hero="Strange">Strange</button>
+        <button class="hero-btn" data-hero="Frost">Frost</button>
+    </div>
+
+    <div id="toast"></div>
+
+<script>
+/* ============================================================
+ * SUPERHERO HANDS — gesture-driven power AR
+ * ============================================================ */
+
+const videoElement = document.querySelector('.input_video');
+const bgCanvas  = document.getElementById('bgCanvas');
+const mainCanvas= document.getElementById('mainCanvas');
+const bgCtx = bgCanvas.getContext('2d');
+const ctx   = mainCanvas.getContext('2d');
+const container = document.querySelector('.video-container');
+const flashEl = document.getElementById('flash');
+const toastEl = document.getElementById('toast');
+
+let width = window.innerWidth, height = window.innerHeight;
+let time = 0, lastTime = performance.now();
+let framesThisSecond = 0, lastFpsTime = performance.now();
+
+let currentHands = [];
+let handVelocities = 0;
+
+/* ---------- Hero color palettes ---------- */
+const HEROES = {
+    'Iron Man': { a:'#19c8ff', b:'#ffd000', w:'#eaffff', name:'Iron Man' },
+    'Thor':     { a:'#8fe9ff', b:'#c9a0ff', w:'#ffffff', name:'Thor' },
+    'Spider':   { a:'#ff2244', b:'#2b6bff', w:'#ffffff', name:'Spider' },
+    'Strange':  { a:'#ff8a1e', b:'#ffd56b', w:'#fff3d6', name:'Strange' },
+    'Frost':    { a:'#9fe8ff', b:'#4aa3ff', w:'#ffffff', name:'Frost' },
+};
+let hero = HEROES['Iron Man'];
+// Color picker: cycles primary / secondary / white for variety
+function hColor(i = 0) {
+    const set = [hero.a, hero.b, hero.w];
+    return set[((i % 3) + 3) % 3];
+}
+
+/* ---------- Effect pools ---------- */
+let particles = [];   // {x,y,vx,vy,life,color,size,gravity}
+let ripples   = [];   // shockwaves {x,y,radius,maxRadius,life,color,width}
+let webs      = [];   // {x1,y1,x2,y2,life,color}
+let orbs      = [];   // projectiles {x,y,vx,vy,life,color,size}
+let portals   = [];   // {x,y,life,color,rot}
+
+const FINGER_TIPS = [4, 8, 12, 16, 20];
+
+/* ---------- Matrix background ---------- */
+let matrixColumns = [];
+const fontSize = 16;
+let maxColumns = 0;
+
+/* ---------- Screen FX ---------- */
+let shake = 0, flash = 0;
+
+/* ---------- Audio ---------- */
+let audioCtx=null, master=null, humOsc=null, humGain=null;
+let beamOsc=null, beamGain=null, beamFilter=null;
+let chargeOsc=null, chargeGain=null;
+let noiseBuf=null;
+
+/* ---------- Per-hand persistent state (indexed best-effort 0/1) ---------- */
+const handStates = [
+    { gesture:'NONE', charge:0, cd:{} },
+    { gesture:'NONE', charge:0, cd:{} },
+];
+function ready(st, key, sec){
+    if ((time - (st.cd[key] ?? -99)) > sec){ st.cd[key] = time; return true; }
+    return false;
+}
+
+/* ---------- UI refs ---------- */
+const uiHands=document.getElementById('ui-hands');
+const uiFps=document.getElementById('ui-fps');
+const uiGesture=document.getElementById('ui-gesture');
+const uiCharge=document.getElementById('ui-charge');
+const uiChargeBar=document.getElementById('ui-chargebar');
+
+/* ============================================================
+ * INIT
+ * ============================================================ */
+function resize(){
+    width = window.innerWidth; height = window.innerHeight;
+    bgCanvas.width = width; bgCanvas.height = height;
+    mainCanvas.width = width; mainCanvas.height = height;
+    maxColumns = Math.floor(width / fontSize);
+    matrixColumns = new Array(maxColumns).fill(1).map(()=>Math.random()*height/fontSize);
+}
+window.addEventListener('resize', resize);
+resize();
+
+document.querySelectorAll('.hero-btn').forEach(btn=>{
+    btn.addEventListener('click', e=>{
+        document.querySelectorAll('.hero-btn').forEach(b=>b.classList.remove('active'));
+        e.target.classList.add('active');
+        hero = HEROES[e.target.dataset.hero];
+        document.documentElement.style.setProperty('--accent', hero.a);
+    });
+});
+
+document.getElementById('startBtn').addEventListener('click', ()=>{
+    document.getElementById('startOverlay').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    document.getElementById('legend').classList.remove('hidden');
+    document.getElementById('heroes').classList.remove('hidden');
+    initAudio();
+    initMediaPipe();
+    requestAnimationFrame(renderLoop);
+});
+
+/* ============================================================
+ * AUDIO ENGINE
+ * ============================================================ */
+function initAudio(){
+    try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        master = audioCtx.createGain();
+        master.gain.value = 0.9;
+        master.connect(audioCtx.destination);
+
+        // Noise buffer (reused for booms / webs)
+        noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate, audioCtx.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        for (let i=0;i<d.length;i++) d[i] = Math.random()*2-1;
+
+        // Ambient hum
+        humOsc = audioCtx.createOscillator();
+        humGain = audioCtx.createGain();
+        humOsc.type='sine'; humOsc.frequency.value=70;
+        humGain.gain.value=0;
+        humOsc.connect(humGain); humGain.connect(master); humOsc.start();
+
+        // Continuous beam tone (controlled by gain)
+        beamOsc = audioCtx.createOscillator();
+        beamFilter = audioCtx.createBiquadFilter();
+        beamGain = audioCtx.createGain();
+        beamOsc.type='sawtooth'; beamOsc.frequency.value=140;
+        beamFilter.type='bandpass'; beamFilter.frequency.value=900; beamFilter.Q.value=3;
+        beamGain.gain.value=0;
+        beamOsc.connect(beamFilter); beamFilter.connect(beamGain); beamGain.connect(master);
+        beamOsc.start();
+
+        // Charge riser
+        chargeOsc = audioCtx.createOscillator();
+        chargeGain = audioCtx.createGain();
+        chargeOsc.type='triangle'; chargeOsc.frequency.value=80;
+        chargeGain.gain.value=0;
+        chargeOsc.connect(chargeGain); chargeGain.connect(master); chargeOsc.start();
+    } catch(e){ console.error('Web Audio init failed', e); }
+}
+
+function noiseSource(){
+    const s = audioCtx.createBufferSource();
+    s.buffer = noiseBuf; return s;
+}
+
+function playLaser(){
+    if(!audioCtx) return;
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type='square';
+    o.frequency.setValueAtTime(1200, audioCtx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(180, audioCtx.currentTime+0.12);
+    g.gain.setValueAtTime(0.25, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime+0.14);
+    o.connect(g); g.connect(master); o.start(); o.stop(audioCtx.currentTime+0.16);
+}
+
+function playWeb(){
+    if(!audioCtx) return;
+    const s=noiseSource(), f=audioCtx.createBiquadFilter(), g=audioCtx.createGain();
+    f.type='bandpass'; f.frequency.value=2200; f.Q.value=1.2;
+    g.gain.setValueAtTime(0.2, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime+0.18);
+    s.connect(f); f.connect(g); g.connect(master); s.start(); s.stop(audioCtx.currentTime+0.2);
+}
+
+function playBoom(){
+    if(!audioCtx) return;
+    const t=audioCtx.currentTime;
+    // sub drop
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type='sine';
+    o.frequency.setValueAtTime(160, t);
+    o.frequency.exponentialRampToValueAtTime(28, t+0.5);
+    g.gain.setValueAtTime(0.6, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t+0.6);
+    o.connect(g); g.connect(master); o.start(); o.stop(t+0.62);
+    // noise blast
+    const s=noiseSource(), f=audioCtx.createBiquadFilter(), ng=audioCtx.createGain();
+    f.type='lowpass'; f.frequency.setValueAtTime(1800,t); f.frequency.exponentialRampToValueAtTime(200,t+0.4);
+    ng.gain.setValueAtTime(0.4,t); ng.gain.exponentialRampToValueAtTime(0.001,t+0.45);
+    s.connect(f); f.connect(ng); ng.connect(master); s.start(); s.stop(t+0.45);
+}
+
+function playPortal(){
+    if(!audioCtx) return;
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.type='sine';
+    o.frequency.setValueAtTime(220, audioCtx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(660, audioCtx.currentTime+0.4);
+    g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.18, audioCtx.currentTime+0.1);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime+0.5);
+    o.connect(g); g.connect(master); o.start(); o.stop(audioCtx.currentTime+0.55);
+}
+
+function updateAudio(activeHands, beamOn, maxCharge, charging){
+    if(!audioCtx) return;
+    const T = audioCtx.currentTime;
+    // Hum present whenever a hand is visible
+    humGain.gain.setTargetAtTime(activeHands.length>0 ? 0.04 : 0, T, 0.15);
+    // Beam tone
+    beamGain.gain.setTargetAtTime(beamOn ? 0.09 : 0, T, 0.05);
+    beamOsc.frequency.setTargetAtTime(beamOn ? 150 + Math.sin(time*6)*40 : 140, T, 0.05);
+    // Charge riser
+    chargeGain.gain.setTargetAtTime(charging ? 0.06 : 0, T, 0.08);
+    chargeOsc.frequency.setTargetAtTime(80 + maxCharge*520, T, 0.05);
+}
+
+/* ============================================================
+ * MATH HELPERS
+ * ============================================================ */
+function getDist(p1,p2){ return Math.hypot(p1.x-p2.x, p1.y-p2.y); }
+function mapToCanvas(p){ return { x:p.x*width, y:p.y*height }; }
+
+// Average of landmark indices -> canvas point
+function centroid(hand, idxs){
+    let x=0,y=0; idxs.forEach(i=>{ x+=hand[i].x; y+=hand[i].y; });
+    return mapToCanvas({ x:x/idxs.length, y:y/idxs.length });
+}
+
+// Direction (canvas space, normalized) from landmark a -> b
+function dirOf(hand, a, b){
+    let dx=(hand[b].x-hand[a].x)*width;
+    let dy=(hand[b].y-hand[a].y)*height;
+    const m=Math.hypot(dx,dy)||1;
+    return { x:dx/m, y:dy/m };
+}
+
+/* ============================================================
+ * GESTURE RECOGNITION
+ * Returns finger-extended booleans [thumb, index, middle, ring, pinky]
+ * ============================================================ */
+function getFingerStates(h){
+    const w=h[0];
+    const ext=(tip,pip)=> getDist(h[tip],w) > getDist(h[pip],w)*1.05;
+    // Thumb: tip far from pinky-base (17) vs its lower joint (2)
+    const thumb = getDist(h[4],h[17]) > getDist(h[2],h[17])*1.15;
+    return [ thumb, ext(8,6), ext(12,10), ext(16,14), ext(20,18) ];
+}
+
+function classify(s){
+    const [th,i,m,r,p]=s;
+    if (i&&m&&r&&p) return 'OPEN';                 // ✋
+    if (!i&&!m&&!r&&!p) return 'FIST';             // ✊
+    if (i&&!m&&!r&&p) return 'WEB';                // 🤙
+    if (i&&!m&&!r&&!p) return th ? 'GUN' : 'POINT';// 🔫 / 👉
+    if (i&&m&&!r&&!p) return 'PEACE';              // ✌️
+    return 'NONE';
+}
+
+const POWER_NAMES = {
+    OPEN:'Repulsor Beam', FIST:'Charging…', WEB:'Web Shooter',
+    GUN:'Plasma Blaster', POINT:'Force Push', PEACE:'Portal', NONE:'None'
+};
+
+/* ============================================================
+ * EFFECT SPAWNERS
+ * ============================================================ */
+function createParticles(pos, color, count=3, opts={}){
+    const spd = opts.speed ?? 8;
+    for(let i=0;i<count;i++){
+        particles.push({
+            x:pos.x, y:pos.y,
+            vx:(Math.random()-0.5)*spd, vy:(Math.random()-0.5)*spd,
+            life:1.0, color, size:Math.random()*3+1,
+            gravity: opts.gravity ?? 0.1
+        });
+    }
+    if (particles.length>600) particles.splice(0, particles.length-600);
+}
+
+function createShockwave(pos, color, max=200, width=5){
+    ripples.push({ x:pos.x, y:pos.y, radius:0, maxRadius:max, life:1.0, color, width });
+}
+
+function fireOrb(pos, dir, color){
+    orbs.push({
+        x:pos.x, y:pos.y,
+        vx:dir.x*22, vy:dir.y*22,
+        life:1.0, color, size:9
+    });
+}
+
+function shootWeb(pos, dir){
+    const len = Math.max(width,height)*0.6;
+    webs.push({
+        x1:pos.x, y1:pos.y,
+        x2:pos.x+dir.x*len, y2:pos.y+dir.y*len,
+        life:1.0, color:hero.w
+    });
+    playWeb();
+}
+
+function openPortal(pos){
+    portals.push({ x:pos.x, y:pos.y, life:1.0, color:hColor(1), rot:0 });
+    createShockwave(pos, hColor(1), 160, 4);
+    for(let i=0;i<40;i++){
+        const a=(i/40)*Math.PI*2;
+        particles.push({ x:pos.x+Math.cos(a)*60, y:pos.y+Math.sin(a)*60,
+            vx:Math.cos(a)*2, vy:Math.sin(a)*2, life:1, color:hColor(i), size:2, gravity:0 });
+    }
+    playPortal();
+}
+
+function detonate(pos, power){
+    const max = 200 + power*260;
+    createShockwave(pos, hColor(0), max, 8*power);
+    createShockwave(pos, hero.w, max*0.7, 4*power);
+    createParticles(pos, hColor(0), Math.floor(25+power*40), {speed:18+power*16, gravity:0.05});
+    createParticles(pos, hero.w, Math.floor(12+power*20), {speed:24+power*20, gravity:0.05});
+    shake = Math.min(shake + 12*power, 26);
+    flash = Math.min(flash + 0.4*power, 0.7);
+    playBoom();
+    showToast('DETONATE', hColor(0));
+}
+
+let toastTimer=null;
+function showToast(text, color){
+    toastEl.textContent = text;
+    toastEl.style.color = color;
+    toastEl.style.opacity = 1;
+    toastEl.style.transform = 'translateX(-50%) scale(1.05)';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>{
+        toastEl.style.opacity = 0;
+        toastEl.style.transform = 'translateX(-50%) scale(.9)';
+    }, 700);
+}
+
+/* ============================================================
+ * DRAW: BEAM, LIGHTNING
+ * ============================================================ */
+function drawBeam(origin, dir, color){
+    const len = Math.max(width,height)*1.6;
+    const ex = origin.x + dir.x*len, ey = origin.y + dir.y*len;
+    ctx.lineCap='round';
+    // soft outer halo
+    ctx.globalAlpha=0.16; ctx.strokeStyle=color; ctx.lineWidth=30;
+    ctx.beginPath(); ctx.moveTo(origin.x,origin.y); ctx.lineTo(ex,ey); ctx.stroke();
+    // coloured glow
+    ctx.globalAlpha=0.5; ctx.lineWidth=12;
+    ctx.beginPath(); ctx.moveTo(origin.x,origin.y); ctx.lineTo(ex,ey); ctx.stroke();
+    // SHARP white core
+    ctx.globalAlpha=1; ctx.strokeStyle=hero.w; ctx.lineWidth=4;
+    ctx.beginPath(); ctx.moveTo(origin.x,origin.y); ctx.lineTo(ex,ey); ctx.stroke();
+    // muzzle: bright dot + faint ring
+    ctx.globalAlpha=0.4; ctx.fillStyle=color;
+    ctx.beginPath(); ctx.arc(origin.x,origin.y,18,0,Math.PI*2); ctx.fill();
+    ctx.globalAlpha=1; ctx.fillStyle=hero.w;
+    ctx.beginPath(); ctx.arc(origin.x,origin.y,9,0,Math.PI*2); ctx.fill();
+    if(Math.random()>0.5) createParticles(origin, color, 2, {speed:5, gravity:0});
+}
+
+function drawLightning(x1,y1,x2,y2,color,displace){
+    if(displace < 9){
+        ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+    } else {
+        const mx=(x1+x2)/2 + (Math.random()-0.5)*displace;
+        const my=(y1+y2)/2 + (Math.random()-0.5)*displace;
+        drawLightning(x1,y1,mx,my,color,displace/2);
+        drawLightning(mx,my,x2,y2,color,displace/2);
+    }
+}
+
+/* ============================================================
+ * BACKGROUND
+ * ============================================================ */
+function drawBackground(){
+    bgCtx.globalCompositeOperation='destination-out';
+    bgCtx.fillStyle=`rgba(0,0,0,${0.12 + Math.min(handVelocities*10,0.5)})`;
+    bgCtx.fillRect(0,0,width,height);
+    bgCtx.globalCompositeOperation='source-over';
+
+    bgCtx.fillStyle = hColor(0);
+    bgCtx.font = fontSize+'px monospace';
+    const speedMult = 1 + handVelocities*120;
+
+    for(let i=0;i<matrixColumns.length;i++){
+        if(Math.random()>0.95){
+            const ch=String.fromCharCode(0x30A0 + Math.random()*96);
+            bgCtx.fillText(ch, i*fontSize, matrixColumns[i]*fontSize);
+        }
+        matrixColumns[i]+=Math.random()*speedMult;
+        if(matrixColumns[i]*fontSize>height && Math.random()>0.9) matrixColumns[i]=0;
+    }
+}
+
+/* ============================================================
+ * PHYSICS / EFFECT UPDATES
+ * ============================================================ */
+function updateParticles(){
+    for(let i=particles.length-1;i>=0;i--){
+        const p=particles[i];
+        p.x+=p.vx; p.y+=p.vy; p.vy+=p.gravity; p.life-=0.02;
+        if(p.life<=0){ particles.splice(i,1); continue; }
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+        ctx.fillStyle=p.color; ctx.globalAlpha=p.life; ctx.fill();
+    }
+    ctx.globalAlpha=1;
+}
+
+function updateRipples(){
+    for(let i=ripples.length-1;i>=0;i--){
+        const r=ripples[i];
+        r.radius += (r.maxRadius-r.radius)*0.12; r.life-=0.03;
+        if(r.life<=0){ ripples.splice(i,1); continue; }
+        ctx.beginPath(); ctx.arc(r.x,r.y,r.radius,0,Math.PI*2);
+        ctx.strokeStyle=r.color; ctx.lineWidth=r.width*r.life; ctx.globalAlpha=r.life;
+        ctx.stroke();
+    }
+    ctx.globalAlpha=1;
+}
+
+function updateOrbs(){
+    for(let i=orbs.length-1;i>=0;i--){
+        const o=orbs[i];
+        o.x+=o.vx; o.y+=o.vy; o.life-=0.012;
+        const off = o.x<-50||o.x>width+50||o.y<-50||o.y>height+50;
+        if(o.life<=0 || off){
+            if(!off) detonateSmall({x:o.x,y:o.y}, o.color);
+            orbs.splice(i,1); continue;
+        }
+        if(Math.random()>0.4) createParticles({x:o.x,y:o.y}, o.color, 1, {speed:2, gravity:0});
+        // faint glow ring + sharp core
+        ctx.globalAlpha=0.4; ctx.fillStyle=o.color;
+        ctx.beginPath(); ctx.arc(o.x,o.y,o.size*1.8,0,Math.PI*2); ctx.fill();
+        ctx.globalAlpha=1; ctx.fillStyle=hero.w;
+        ctx.beginPath(); ctx.arc(o.x,o.y,o.size,0,Math.PI*2); ctx.fill();
+    }
+}
+function detonateSmall(pos,color){
+    createShockwave(pos,color,90,4);
+    createParticles(pos,color,18,{speed:10,gravity:0.05});
+}
+
+function updateWebs(){
+    for(let i=webs.length-1;i>=0;i--){
+        const w=webs[i]; w.life-=0.008;
+        if(w.life<=0){ webs.splice(i,1); continue; }
+        ctx.globalAlpha=w.life;
+        ctx.strokeStyle=w.color; ctx.lineWidth=3;
+        ctx.beginPath(); ctx.moveTo(w.x1,w.y1); ctx.lineTo(w.x2,w.y2); ctx.stroke();
+        // splat at the end
+        ctx.lineWidth=2;
+        for(let k=0;k<8;k++){
+            const a=(k/8)*Math.PI*2; const r=18;
+            ctx.beginPath(); ctx.moveTo(w.x2,w.y2);
+            ctx.lineTo(w.x2+Math.cos(a)*r, w.y2+Math.sin(a)*r); ctx.stroke();
+        }
+        ctx.beginPath(); ctx.arc(w.x2,w.y2,5,0,Math.PI*2); ctx.fillStyle=w.color; ctx.fill();
+        ctx.globalAlpha=1;
+    }
+}
+
+function updatePortals(){
+    for(let i=portals.length-1;i>=0;i--){
+        const p=portals[i]; p.life-=0.01; p.rot+=0.08;
+        if(p.life<=0){ portals.splice(i,1); continue; }
+        const R = 70 + (1-p.life)*30;
+        ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot);
+        ctx.globalAlpha=p.life;
+        for(let s=0;s<5;s++){
+            ctx.beginPath(); ctx.strokeStyle=p.color; ctx.lineWidth=3;
+            ctx.arc(0,0,R - s*4, s*0.6, s*0.6 + Math.PI*1.3); ctx.stroke();
+        }
+        // sparks around the rim
+        for(let k=0;k<14;k++){
+            const a=(k/14)*Math.PI*2 + p.rot*2;
+            ctx.beginPath(); ctx.fillStyle=hero.w;
+            ctx.arc(Math.cos(a)*R, Math.sin(a)*R, 2, 0, Math.PI*2); ctx.fill();
+        }
+        ctx.globalAlpha=1; ctx.restore();
+    }
+}
+
+/* ============================================================
+ * MAIN RENDER LOOP
+ * ============================================================ */
+function renderLoop(timestamp){
+    requestAnimationFrame(renderLoop);
+    const dt=(timestamp-lastTime)/1000; lastTime=timestamp; time+=dt;
+
+    framesThisSecond++;
+    if(timestamp>lastFpsTime+1000){ uiFps.innerText=framesThisSecond; framesThisSecond=0; lastFpsTime=timestamp; }
+
+    // Screen shake + flash decay
+    shake*=0.86; flash*=0.85;
+    container.style.transform = shake>0.3 ? `translate(${(Math.random()-0.5)*shake}px,${(Math.random()-0.5)*shake}px)` : '';
+    flashEl.style.opacity = flash;
+
+    drawBackground();
+
+    // Fade main canvas (motion trails)
+    ctx.globalCompositeOperation='destination-out';
+    ctx.fillStyle='rgba(0,0,0,0.22)';
+    ctx.fillRect(0,0,width,height);
+    ctx.globalCompositeOperation='screen';
+
+    // persistent effects
+    updateParticles();
+    updateRipples();
+    updateOrbs();
+    updateWebs();
+    updatePortals();
+
+    let beamOn=false, maxCharge=0, charging=false, activePower='None';
+
+    if(currentHands.length>0){
+        currentHands.forEach((hand, idx)=>{
+            const st = handStates[idx] || (handStates[idx]={gesture:'NONE',charge:0,cd:{}});
+            const states = getFingerStates(hand);
+            const gesture = classify(states);
+            const prev = st.gesture;
+
+            const palm = centroid(hand, [0,5,9,13,17]);
+            const pointDir = dirOf(hand, 0, 9);          // palm pointing dir
+            const fingerDir = dirOf(hand, 5, 8);          // index pointing dir
+
+            // ---- Skeleton (subtle) ----
+            const glow = hColor(idx);
+            if (typeof drawConnectors==='function' && typeof HAND_CONNECTIONS!=='undefined'){
+                ctx.globalAlpha=0.5;
+                drawConnectors(ctx, hand, HAND_CONNECTIONS, {color:glow, lineWidth:2});
+                ctx.globalAlpha=1;
+            }
+            FINGER_TIPS.forEach((t,fi)=>{
+                const pt=mapToCanvas(hand[t]);
+                ctx.globalAlpha=0.5; ctx.fillStyle=hColor(fi);
+                ctx.beginPath(); ctx.arc(pt.x,pt.y,8,0,Math.PI*2); ctx.fill();
+                ctx.globalAlpha=1; ctx.fillStyle=hero.w;
+                ctx.beginPath(); ctx.arc(pt.x,pt.y,3,0,Math.PI*2); ctx.fill();
+                if(Math.random()>0.85) createParticles(pt, hColor(fi), 1, {speed:3, gravity:0});
+            });
+
+            // ---- POWERS ----
+            if(gesture==='OPEN'){
+                drawBeam(palm, pointDir, hColor(idx));
+                beamOn=true; activePower=POWER_NAMES.OPEN;
+            }
+            else if(gesture==='FIST'){
+                st.charge=Math.min(st.charge + dt*0.55, 1);
+                charging=true; activePower=POWER_NAMES.FIST;
+                // charging orb + crackle to fingertips
+                const r = 10 + st.charge*55;
+                ctx.beginPath(); ctx.fillStyle=hColor(idx); ctx.globalAlpha=0.35+st.charge*0.4;
+                ctx.arc(palm.x,palm.y,r,0,Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.globalAlpha=1; ctx.fillStyle=hero.w;
+                ctx.arc(palm.x,palm.y,r*0.45,0,Math.PI*2); ctx.fill();
+                ctx.strokeStyle=hero.w; ctx.lineWidth=2;
+                FINGER_TIPS.forEach(t=>{
+                    if(Math.random()>0.55){
+                        const pt=mapToCanvas(hand[t]);
+                        drawLightning(palm.x,palm.y,pt.x,pt.y,hColor(idx), r);
+                    }
+                });
+                if(st.charge>0.4) createParticles(palm, hColor(idx), 2, {speed:4, gravity:0});
+            }
+            else {
+                // released a charged fist -> detonate
+                if(prev==='FIST' && st.charge>0.35){ detonate(palm, st.charge); }
+                st.charge=Math.max(st.charge - dt*2.5, 0);
+            }
+
+            if(gesture==='GUN'){
+                activePower=POWER_NAMES.GUN;
+                if(ready(st,'gun',0.22)){
+                    const tip=mapToCanvas(hand[8]);
+                    fireOrb(tip, fingerDir, hColor(idx));
+                    createParticles(tip, hero.w, 6, {speed:7, gravity:0});
+                    playLaser();
+                }
+            }
+            else if(gesture==='POINT'){
+                activePower=POWER_NAMES.POINT;
+                // force-push stream from index tip
+                const tip=mapToCanvas(hand[8]);
+                for(let k=0;k<3;k++){
+                    particles.push({
+                        x:tip.x, y:tip.y,
+                        vx:fingerDir.x*(10+Math.random()*6)+(Math.random()-0.5)*3,
+                        vy:fingerDir.y*(10+Math.random()*6)+(Math.random()-0.5)*3,
+                        life:1, color:hColor(k), size:Math.random()*3+1, gravity:0
+                    });
+                }
+                if(ready(st,'push',0.5)) createShockwave(tip, hColor(idx), 70, 3);
+            }
+            else if(gesture==='WEB'){
+                activePower=POWER_NAMES.WEB;
+                if(ready(st,'web',0.45)){
+                    shootWeb(mapToCanvas(hand[8]), fingerDir);
+                }
+            }
+            else if(gesture==='PEACE'){
+                activePower=POWER_NAMES.PEACE;
+                if(ready(st,'portal',1.1)){
+                    openPortal(centroid(hand,[8,12]));
+                    showToast('PORTAL', hColor(1));
+                }
+            }
+
+            if(gesture==='OPEN' && prev!=='OPEN') showToast('REPULSOR', hColor(idx));
+            if(gesture==='WEB'  && prev!=='WEB')  showToast('THWIP!', hero.w);
+
+            maxCharge=Math.max(maxCharge, st.charge);
+            st.gesture=gesture;
+        });
+
+        // ---- Two-hand interactions ----
+        if(currentHands.length>=2){
+            const h1=currentHands[0], h2=currentHands[1];
+            const p1=centroid(h1,[0,5,9,13,17]);
+            const p2=centroid(h2,[0,5,9,13,17]);
+            const palmDist=getDist(p1,p2);
+
+            // Connecting lightning between matching fingertips
+            FINGER_TIPS.forEach((t,fi)=>{
+                const a=mapToCanvas(h1[t]), b=mapToCanvas(h2[t]);
+                if(getDist(a,b)<260 && Math.random()>0.6){
+                    ctx.strokeStyle=hero.w; ctx.lineWidth=2;
+                    drawLightning(a.x,a.y,b.x,b.y,hColor(fi),60);
+                }
+            });
+
+            // ULTIMATE: both palms OPEN and brought close together -> giant blast
+            const s1=classify(getFingerStates(h1)), s2=classify(getFingerStates(h2));
+            if(s1==='OPEN' && s2==='OPEN'){
+                const mid={x:(p1.x+p2.x)/2, y:(p1.y+p2.y)/2};
+                const charge = Math.max(0, 1 - palmDist/ (Math.min(width,height)*0.5));
+                // growing core
+                const R = 20 + charge*120;
+                ctx.beginPath(); ctx.fillStyle=hColor(0); ctx.globalAlpha=0.4+charge*0.5;
+                ctx.arc(mid.x,mid.y,R,0,Math.PI*2); ctx.fill();
+                ctx.globalAlpha=1;
+                ctx.beginPath(); ctx.fillStyle=hero.w; ctx.arc(mid.x,mid.y,R*0.5,0,Math.PI*2); ctx.fill();
+                createParticles(mid, hColor(1), Math.floor(charge*8), {speed:6, gravity:0});
+
+                if(charge>0.82){
+                    if(ready(handStates[0],'ult',1.6)){
+                        // BIG bang
+                        createShockwave(mid,hColor(0),Math.max(width,height),16);
+                        createShockwave(mid,hero.w,Math.max(width,height)*0.6,8);
+                        createParticles(mid,hColor(0),80,{speed:30,gravity:0});
+                        createParticles(mid,hero.w,40,{speed:40,gravity:0});
+                        shake=30; flash=0.9;
+                        playBoom();
+                        showToast('★ ULTIMATE ★', hColor(0));
+                    }
+                }
+            }
+        }
+    } else {
+        handStates.forEach(st=>{ st.charge=Math.max(st.charge-0.02,0); st.gesture='NONE'; });
+    }
+
+    ctx.globalCompositeOperation='source-over';
+
+    // HUD
+    uiGesture.innerText = activePower;
+    const pct = Math.round(maxCharge*100);
+    uiCharge.innerText = pct+'%';
+    uiChargeBar.style.width = pct+'%';
+
+    updateAudio(currentHands, beamOn, maxCharge, charging);
+}
+
+/* ============================================================
+ * MEDIAPIPE
+ * ============================================================ */
+function initMediaPipe(){
+    const hands=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+    hands.setOptions({ maxNumHands:2, modelComplexity:0, minDetectionConfidence:0.6, minTrackingConfidence:0.6 });
+
+    hands.onResults(results=>{
+        if(!audioCtx) return;
+        const list = results.multiHandLandmarks || [];
+        uiHands.innerText = list.length;
+
+        if(currentHands.length>0 && list.length>0){
+            const oldP=currentHands[0][8], newP=list[0][8];
+            handVelocities = (oldP&&newP) ? getDist(oldP,newP) : 0;
+        } else handVelocities=0;
+
+        currentHands = list;
+    });
+
+    const camera=new Camera(videoElement,{
+        onFrame: async ()=>{ await hands.send({image:videoElement}); },
+        width:640, height:480, facingMode:'user'
+    });
+    camera.start();
+}
+</script>
+</body>
+</html>
